@@ -241,6 +241,12 @@ button:focus:not(:focus-visible){outline:none}
 @container (max-height:410px){.invitation{width:min(225px,84cqw,64cqh);border-radius:16px}.invitation-inner{min-height:118cqw;padding:6cqw 7cqw;gap:2cqw}.invitation-date{gap:1cqw}#openInvitation{min-height:24px}.invitation-address p+p{margin-top:0}}
 @container (max-height:290px){.invitation-address p{font-size:3.8cqw}.invitation-address p+p{font-size:3.2cqw}.invitation-date time{font-size:2.6cqw}#openInvitation{min-height:20px;font-size:3.7cqw}}
 @media(prefers-reduced-motion:reduce){#invitation-title span,#invitation-title em,#openInvitation,#openInvitation:before{animation:none;transition:none}}
+#localReader:not([hidden]){position:fixed;inset:0;z-index:101;display:grid;place-content:center;justify-items:center;padding:26px;text-align:center;background:radial-gradient(ellipse at center,#241423,#08050c 75%);color:#f3dfbe}
+#localReader h1{font:italic clamp(32px,7vw,50px)/1.15 var(--serif);margin:0 0 20px}
+#localReader label{position:relative;display:inline-block;padding:13px 26px;border:1px solid #c8ad806b;border-radius:30px;font-size:16px;color:#f6e9d5;background:#cbb28b13;cursor:pointer}
+#localReader label:focus-within{outline:2px solid #d5bd94;outline-offset:3px}
+#localReader input{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}
+#readerStatus{max-width:28em;font-size:14px;line-height:1.7;color:#c6b7ac;margin:16px 0 0}
 </style>
 </head>
 <body class="sealed">
@@ -297,10 +303,15 @@ button:focus:not(:focus-visible){outline:none}
  <footer class="dispatch"><button id="shareLink"><span data-icon="link"></span>生成并复制专属链接</button><button id="exportCard"><span data-icon="save"></span>导出 TA 的独立 HTML 贺卡</button><p id="dispatchInfo" role="status"></p><input id="manualLink" aria-label="专属链接，可手动复制" readonly hidden></footer>
 </aside>
 
+<section id="localReader" hidden aria-labelledby="readerTitle">
+ <h1 id="readerTitle">打开你的圣诞贺卡</h1>
+ <label>选择收到的 HTML 贺卡<input id="readerFile" type="file" aria-label="选择收到的 HTML 贺卡"></label>
+ <p id="readerStatus" role="status">从「文件」里选取贺卡。照片只在这台设备上读取。</p>
+</section>
 <script id="embeddedCard">window.__EMBEDDED_CARD__ = null;</script>
 <script>
 'use strict';
-(() => {
+function startChristmasCard(embedded) {
 const $=id=>document.getElementById(id), TAU=Math.PI*2, clamp=(x,a,b)=>Math.min(b,Math.max(a,x)), mix=(a,b,t)=>a+(b-a)*t;
 // The document snapshot predates every render, file selection and editor value.
 // Export always starts from this pristine shell, including its inline program.
@@ -308,7 +319,6 @@ const params = new URLSearchParams(location.search);
 const currentCardParameter = () => params.get('card') ?? new URLSearchParams(location.hash.slice(1)).get('card');
 const encoded = currentCardParameter();
 addEventListener('hashchange', () => { if (currentCardParameter() !== encoded) location.reload(); });
-const embedded = window.__EMBEDDED_CARD__;
 const canMake = encoded === null && !embedded;
 const shell = canMake ? document.documentElement.cloneNode(true) : null;
 const defaults = {to:'亲爱的你',msg:'愿今夜的每一束星光，\n都照亮你心里的愿望。',from:'你的圣诞邮差',t:0,g:true,photos:[]};
@@ -983,6 +993,11 @@ $('exportCard').onclick=()=>{
  a.href=url;a.download='圣诞贺卡_给'+(card.to.trim()||defaults.to).replace(/[\\/:*?"<>|\u0000-\u001f]/g,'_')+'.html';
  document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
  $('dispatchInfo').textContent='已生成独立贺卡，含 '+card.photos.length+' 张专属照片。可从浏览器下载列表发送。';
+ if(location.protocol==='https:'){
+  const link=document.createElement('a'),readerUrl=new URL(location.href);
+  readerUrl.search='?open=1';readerUrl.hash='';link.href=readerUrl.href;
+  link.textContent='iPhone 打开附件入口';link.style.color='inherit';$('dispatchInfo').append(' ',link);
+ }
 };
 let holdTimer=0,holdPoint=null;
 if(canMake){
@@ -1013,6 +1028,34 @@ function frame(t){
  if(gl)renderGPU();else fallback();if(!sealed)layoutCards();requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
-})();
+}
+
+const readerParams=new URLSearchParams(location.search);
+if(readerParams.get('open')==='1' && !readerParams.has('card') && !new URLSearchParams(location.hash.slice(1)).has('card') && !window.__EMBEDDED_CARD__){
+ const reader=document.getElementById('localReader'),picker=document.getElementById('readerFile'),status=document.getElementById('readerStatus');
+ reader.hidden=false;document.title='打开收到的贺卡 · Noël Atelier';
+ picker.onchange=async()=>{
+  const file=picker.files[0];if(!file)return;
+  picker.disabled=true;status.textContent='正在读取贺卡…';
+  let data;
+  try{
+   if(file.size>12*1024*1024)throw Error();
+   // Read the exported JSON only. No markup or script from the selected file is executed.
+   const html=await file.text();
+   const match=/<script\s+id=["']embeddedCard["']\s*>\s*window\.__EMBEDDED_CARD__\s*=\s*([\s\S]*?);\s*<\/script\s*>/i.exec(html);
+   if(!match)throw Error();
+   data=JSON.parse(match[1]);
+   if(data===null)data={};
+   if(typeof data!=='object'||Array.isArray(data))throw Error();
+  }catch{
+   status.textContent='这个文件无法读取。请选择从贺卡制作台导出的 .html 文件。';
+   picker.disabled=false;picker.value='';return;
+  }
+  reader.hidden=true;picker.value='';startChristmasCard(data);
+  document.getElementById('openInvitation').focus({preventScroll:true});
+ };
+}else{
+ startChristmasCard(window.__EMBEDDED_CARD__);
+}
 </script>
 </body></html>
